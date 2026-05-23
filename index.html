@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <title>台灣助教 - 純語音對話端</title>
+    <style>
+        body { font-family: sans-serif; text-align: center; padding-top: 50px; background: #f4f4f9; }
+        #status { color: #007bff; margin: 20px; font-weight: bold; font-size: 1.2em; }
+        #chat-box { width: 80%; max-width: 600px; margin: 20px auto; background: white; padding: 20px; border-radius: 10px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); min-height: 200px; text-align: left; }
+        .msg { margin: 10px 0; line-height: 1.6; }
+        .user-msg { color: #666; font-style: italic; }
+        .bot-msg { color: #333; font-weight: bold; border-left: 4px solid #007bff; padding-left: 10px; }
+        #startBtn { padding: 15px 40px; font-size: 20px; cursor: pointer; border-radius: 50px; border: none; background: #28a745; color: white; box-shadow: 0 4px 15px rgba(0,0,0,0.1); }
+        #startBtn:disabled { background: #ccc; }
+    </style>
+</head>
+<body>
+    <h1>🎙️ 台灣助教 (語音輸入模式)</h1>
+    <div id="status">狀態：等待點擊開始</div>
+    <button id="startBtn">開始語音對話</button>
+    <div id="chat-box" id="chatBox">
+        <div class="msg bot-msg">點擊上方按鈕後，直接對我說話即可！</div>
+    </div>
+
+    <script>
+        const startBtn = document.getElementById('startBtn');
+        const status = document.getElementById('status');
+        const chatBox = document.getElementById('chatBox');
+        let audioCtx;
+
+        startBtn.onclick = async () => {
+            startBtn.disabled = true;
+            status.innerText = "正在連線並啟動麥克風...";
+
+            try {
+                const ws = new WebSocket(`ws://${window.location.host}/ws`);
+                ws.binaryType = 'arraybuffer';
+
+                audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
+
+                ws.onopen = async () => {
+                    status.innerText = "● 錄音中...請直接說話";
+                    status.style.color = "#d9534f";
+                    
+                    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                    const source = audioCtx.createMediaStreamSource(stream);
+                    const processor = audioCtx.createScriptProcessor(4096, 1, 1);
+
+                    source.connect(processor);
+                    processor.connect(audioCtx.destination);
+
+                    processor.onaudioprocess = (e) => {
+                        if (ws.readyState === WebSocket.OPEN) {
+                            const inputData = e.inputBuffer.getChannelData(0);
+                            const pcmData = new Int16Array(inputData.length);
+                            for (let i = 0; i < inputData.length; i++) {
+                                pcmData[i] = Math.max(-1, Math.min(1, inputData[i])) * 0x7FFF;
+                            }
+                            ws.send(pcmData.buffer);
+                        }
+                    };
+                };
+
+                ws.onmessage = async (event) => {
+                    // 處理文字回覆顯示
+                    try {
+                        const data = JSON.parse(event.data);
+                        if (data.text || data.data) {
+                            const text = data.text || data.data;
+                            const div = document.createElement('div');
+                            div.className = "msg bot-msg";
+                            div.innerText = "助教：" + text;
+                            chatBox.appendChild(div);
+                            chatBox.scrollTop = chatBox.scrollHeight;
+                        }
+                    } catch (e) {
+                        // 忽略非 JSON 數據 (例如音訊流)
+                    }
+                };
+
+                ws.onclose = () => {
+                    status.innerText = "狀態：連線已結束";
+                    startBtn.disabled = false;
+                };
+
+            } catch (err) {
+                status.innerText = "錯誤：" + err.message;
+                startBtn.disabled = false;
+            }
+        };
+    </script>
+</body>
+</html>
